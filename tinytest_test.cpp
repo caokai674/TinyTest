@@ -347,7 +347,9 @@ TEST(TestTuple, ShouldDoTheThing) {
   tuple arguments = get<2>(test);
   EXPECT_THAT(get<0>(test), Eq("ASDF"));
   EXPECT_THAT(get<1>(test), Eq(0));
-  EXPECT_THAT(get<2>(test), Eq(make_tuple((string) "first", 2, "third")));
+  // Compare the text: equal string literals can have different addresses.
+  using Inputs = tuple<string, int, string>;
+  EXPECT_THAT(Inputs(get<2>(test)), Eq(Inputs("first", 2, "third")));
   EXPECT_THAT(get<3>(test), Eq(nullopt));
   EXPECT_THAT(get<4>(test), Eq(nullopt));
   EXPECT_THAT(get<5>(test), Eq(nullopt));
@@ -361,7 +363,9 @@ TEST(TestTuple, ShouldCoerceValuesToTheCorrectTypes) {
   tuple arguments = get<2>(test);
   EXPECT_THAT(get<0>(test), Eq((string) "A"));
   EXPECT_THAT(get<1>(test), Eq(0));
-  EXPECT_THAT(get<2>(test), Eq(make_tuple((string) "B", 1, "C")));
+  // Compare the text: equal string literals can have different addresses.
+  using Inputs = tuple<string, int, string>;
+  EXPECT_THAT(Inputs(get<2>(test)), Eq(Inputs("B", 1, "C")));
   EXPECT_THAT(get<3>(test), Eq(nullopt));
   EXPECT_THAT(get<4>(test), Eq(nullopt));
   EXPECT_THAT(get<5>(test), Eq(nullopt));
@@ -841,8 +845,8 @@ TEST(ExecuteSuiteWithParams, ShouldNotExecuteASuiteWithNoTests) {
   EXPECT_THAT(before_all_called, Eq(false));
   EXPECT_THAT(after_all_called, Eq(false));
   EXPECT_THAT(test_Compare_called, Eq(false));
-  EXPECT_THAT(before_each_call_count, Eq(false));
-  EXPECT_THAT(after_each_call_count, Eq(false));
+  EXPECT_THAT(before_each_call_count, Eq(0));
+  EXPECT_THAT(after_each_call_count, Eq(0));
 }
 
 TEST(ExecuteSuiteWithParams, ShouldExecuteASuiteWithASinglePass) {
@@ -1106,7 +1110,7 @@ TEST(ExecuteSuiteWithParams, ShouldCatchAnExceptionThrownByATest) {
   int test_function_call_count = 0;
   function<bool()> test_function = [&test_function_call_count]() {
     test_function_call_count++;
-    throw(std::exception());
+    throw std::runtime_error("Something broke");
     return true;
   };
 
@@ -1130,7 +1134,7 @@ TEST(ExecuteSuiteWithParams, ShouldCatchAnExceptionThrownByATest) {
   EXPECT_THAT(output, Eq(
                           R"test(🚀Beginning Suite: My Suite
   Beginning Test: Test Name
-    🔥ERROR: Caught exception "std::exception".
+    🔥ERROR: Caught exception "Something broke".
     ❌FAILED: expected: 1, actual: 0
   Ending Test: Test Name
 Ending Suite: My Suite
@@ -1408,6 +1412,34 @@ cout statements happen correctly. Hijack cout before calling ExecuteSuite and
 restore it after. Split the recorded cout output into lines for easier order
 checking while allowing for parallelism.
 */
+TEST(MakeTestSuite, ShouldDeduceTypesFromABracedListWithDefaultOptions) {
+  auto results = ExecuteSuite(MakeTestSuite(
+      "add", [](int a, int b) { return a + b; },
+      {MakeTest("adds", 5, make_tuple(2, 3)),
+       MakeTest("adds wrongly", 6, make_tuple(2, 3))}));
+  EXPECT_THAT(results.Total(), Eq(2));
+  EXPECT_THAT(results.Passed(), Eq(1));
+  EXPECT_THAT(results.Failed(), Eq(1));
+}
+
+TEST(MakeTestSuite, ShouldOwnItsTestsWhenStoredInAVariable) {
+  auto suite = MakeTestSuite(
+      "echo", [](string text) { return text; },
+      {MakeTest("a string too long for the small string optimization",
+                string("the quick brown fox jumps over the lazy dog"),
+                make_tuple(
+                    string("the quick brown fox jumps over the lazy dog")))});
+  auto results = ExecuteSuite(suite);
+  EXPECT_THAT(results.Passed(), Eq(1));
+}
+
+TEST(ExecuteSuite, ShouldSupportResultsWithoutAStreamOperator) {
+  auto results = ExecuteSuite(MakeTestSuite(
+      "one", []() { return std::vector<int>{1}; },
+      {MakeTest("wrong", std::vector<int>{2}, make_tuple())}));
+  EXPECT_THAT(results.Failed(), Eq(1));
+}
+
 // TODO: Test InterceptCout.
 // TODO: Test container printer prints initializer_lists and other non-vector
 // containers.
